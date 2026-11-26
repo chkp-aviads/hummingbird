@@ -49,7 +49,7 @@ public struct RequestBody: Sendable, AsyncSequence {
     @preconcurrency
     @inlinable
     public init<AS: AsyncSequence & Sendable>(asyncSequence: AS)
-    where AS.Element == ByteBuffer, AS.AsyncIterator: _HB_SendableMetatype {
+    where AS.Element == ByteBuffer, AS.AsyncIterator: SendableMetatype {
         self.init(.anyAsyncSequence(.init(asyncSequence), nil))
     }
 }
@@ -135,36 +135,44 @@ extension RequestBody {
     struct Delegate: NIOAsyncSequenceProducerDelegate, Sendable {
         enum State {
             case produceMore
-            case waitingForProduceMore(CheckedContinuation<Void, Never>?)
-            case multipleWaitingForProduceMore(Deque<CheckedContinuation<Void, Never>>)
+            case waitingForProduceMore(CheckedContinuation<Int, any Error>?)
+            case multipleWaitingForProduceMore(Deque<CheckedContinuation<Int, any Error>>)
             case terminated
         }
-        let state: NIOLockedValueBox<State>
+        struct LockedState {
+            var state: State
+            /// Identifier of last `produceMore` called. `waitForProduceMore` returns this value so
+            /// `Source.yield` can pass it onto `stopProducing`, so a `produceMore` that arrives after the
+            /// sequence has answered `.stopProducing` but before `stopProducing` runs isn't lost.
+            var produceMoreID: Int
+        }
+        let lockedState: NIOLockedValueBox<LockedState>
 
         @usableFromInline
         init() {
-            self.state = .init(.produceMore)
+            self.lockedState = .init(.init(state: .produceMore, produceMoreID: 0))
         }
 
         @usableFromInline
         func produceMore() {
-            self.state.withLockedValue { state in
-                switch state {
+            self.lockedState.withLockedValue { lockedState in
+                lockedState.produceMoreID += 1
+                switch lockedState.state {
                 case .produceMore:
                     break
                 case .waitingForProduceMore(let continuation):
                     if let continuation {
-                        continuation.resume()
+                        continuation.resume(returning: lockedState.produceMoreID)
                     }
-                    state = .produceMore
+                    lockedState.state = .produceMore
 
                 case .multipleWaitingForProduceMore(var continuations):
                     // this isnt exactly correct as the number of continuations
                     // resumed can overflow the back pressure
                     while let cont = continuations.popFirst() {
-                        cont.resume()
+                        cont.resume(returning: lockedState.produceMoreID)
                     }
-                    state = .produceMore
+                    lockedState.state = .produceMore
 
                 case .terminated:
                     preconditionFailure("Unexpected state")
@@ -174,20 +182,20 @@ extension RequestBody {
 
         @usableFromInline
         func didTerminate() {
-            self.state.withLockedValue { state in
-                switch state {
+            self.lockedState.withLockedValue { lockedState in
+                switch lockedState.state {
                 case .produceMore:
                     break
                 case .waitingForProduceMore(let continuation):
                     if let continuation {
-                        continuation.resume()
+                        continuation.resume(returning: lockedState.produceMoreID)
                     }
-                    state = .terminated
+                    lockedState.state = .terminated
                 case .multipleWaitingForProduceMore(var continuations):
                     while let cont = continuations.popFirst() {
-                        cont.resume()
+                        cont.resume(returning: lockedState.produceMoreID)
                     }
-                    state = .terminated
+                    lockedState.state = .terminated
                 case .terminated:
                     preconditionFailure("Unexpected state")
                 }
@@ -195,49 +203,82 @@ extension RequestBody {
         }
 
         @usableFromInline
-        func waitForProduceMore() async {
-            switch self.state.withLockedValue({ $0 }) {
+        func waitForProduceMore() async throws -> Int {
+            let state = self.lockedState.withLockedValue({ $0 })
+            switch state.state {
             case .produceMore, .terminated:
-                break
+                return state.produceMoreID
             case .waitingForProduceMore, .multipleWaitingForProduceMore:
-                await withCheckedContinuation { (newContinuation: CheckedContinuation<Void, Never>) in
-                    self.state.withLockedValue { state in
-                        switch state {
-                        case .produceMore:
-                            newContinuation.resume()
-                        case .waitingForProduceMore(let firstContinuation):
-                            if let firstContinuation {
-                                var continuations = Deque<CheckedContinuation<Void, Never>>()
-                                continuations.reserveCapacity(2)
-                                continuations.append(firstContinuation)
+                return try await withTaskCancellationHandler {
+                    try await withCheckedThrowingContinuation { (newContinuation: CheckedContinuation<Int, any Error>) in
+                        self.lockedState.withLockedValue { lockedState in
+                            switch lockedState.state {
+                            case .produceMore:
+                                newContinuation.resume(returning: lockedState.produceMoreID)
+                            case .waitingForProduceMore(let firstContinuation):
+                                if let firstContinuation {
+                                    var continuations = Deque<CheckedContinuation<Int, any Error>>()
+                                    continuations.reserveCapacity(2)
+                                    continuations.append(firstContinuation)
+                                    continuations.append(newContinuation)
+                                    lockedState.state = .multipleWaitingForProduceMore(continuations)
+                                } else {
+                                    lockedState.state = .waitingForProduceMore(newContinuation)
+                                }
+                            case .multipleWaitingForProduceMore(var continuations):
                                 continuations.append(newContinuation)
-                                state = .multipleWaitingForProduceMore(continuations)
-                            } else {
-                                state = .waitingForProduceMore(newContinuation)
+                                lockedState.state = .multipleWaitingForProduceMore(continuations)
+                            case .terminated:
+                                newContinuation.resume(returning: state.produceMoreID)
                             }
-                        case .multipleWaitingForProduceMore(var continuations):
-                            continuations.append(newContinuation)
-                            state = .multipleWaitingForProduceMore(continuations)
-                        case .terminated:
-                            newContinuation.resume()
                         }
                     }
+                } onCancel: {
+                    self.cancel()
                 }
             }
         }
 
+        /// Stop producing until the next `produceMore`.
+        ///
+        /// - Parameter produceMoreID: Identifer of last produceMore processed. If `produceMore` has been
+        ///     called since then, the consumer has already drained the buffer and will not ask again, so keep producing.
         @usableFromInline
-        func stopProducing() {
-            self.state.withLockedValue { state in
-                switch state {
+        func stopProducing(produceMoreID: Int) {
+            self.lockedState.withLockedValue { lockedState in
+                switch lockedState.state {
                 case .produceMore:
-                    state = .waitingForProduceMore(nil)
+                    if lockedState.produceMoreID == produceMoreID {
+                        lockedState.state = .waitingForProduceMore(nil)
+                    }
                 case .waitingForProduceMore:
                     break
                 case .multipleWaitingForProduceMore:
                     break
                 case .terminated:
                     break
+                }
+            }
+        }
+
+        @usableFromInline
+        func cancel() {
+            self.lockedState.withLockedValue { lockedState in
+                switch lockedState.state {
+                case .produceMore:
+                    break
+                case .waitingForProduceMore(let continuation):
+                    if let continuation {
+                        continuation.resume(throwing: CancellationError())
+                    }
+                    lockedState.state = .produceMore
+                case .multipleWaitingForProduceMore(var continuations):
+                    while let cont = continuations.popFirst() {
+                        cont.resume(throwing: CancellationError())
+                    }
+                    lockedState.state = .produceMore
+                case .terminated:
+                    preconditionFailure("Unexpected state")
                 }
             }
         }
@@ -264,12 +305,15 @@ extension RequestBody {
         /// - Parameter element: The element to yield to the inbound stream.
         @inlinable
         public func yield(_ element: ByteBuffer) async {
-            // if previous call indicated we should stop producing wait until the delegate
-            // says we can start producing again
-            await self.delegate.waitForProduceMore()
-            let result = self.source.yield(element)
-            if result == .stopProducing {
-                self.delegate.stopProducing()
+            // if waitForProduceMore is cancelled we should just exit
+            do {
+                let produceMoreID = try await self.delegate.waitForProduceMore()
+                let result = self.source.yield(element)
+                if result == .stopProducing {
+                    self.delegate.stopProducing(produceMoreID: produceMoreID)
+                }
+            } catch {
+                return
             }
         }
 
@@ -279,9 +323,7 @@ extension RequestBody {
             self.source.finish()
         }
 
-        /// Finished the inbound stream.
-        ///
-        /// - Parameter error: The error to throw
+        /// Finished the inbound stream with an error.
         @inlinable
         public func finish(_ error: any Error) {
             self.source.finish(error)

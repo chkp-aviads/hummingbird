@@ -2,6 +2,10 @@ name: Verify Documentation
 
 on:
   pull_request:
+    branches:
+    - main
+    paths:
+    - '**.swift'
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-verifydocs
   cancel-in-progress: true
@@ -14,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     container:
-      image: swift:latest
+      image: swift:6.3
     steps:
     - name: Install rsync 📚
       run: |

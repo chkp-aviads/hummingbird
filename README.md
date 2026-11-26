@@ -6,7 +6,7 @@
 </p>  
 <p align="center">
 <a href="https://swift.org">
-  <img src="https://img.shields.io/badge/swift-6.1+-f05138.svg"/>
+  <img src="https://img.shields.io/badge/swift-6.2+-f05138.svg"/>
 </a>
 <a href="https://github.com/hummingbird-project/hummingbird/actions?query=workflow%3ACI">
   <img src="https://github.com/hummingbird-project/hummingbird/actions/workflows/ci.yml/badge.svg?branch=main"/>
@@ -16,6 +16,12 @@
 </a>
 <a href="https://discord.gg/4twfgYqdat">
   <img src="https://img.shields.io/badge/chat-discord-7289da.svg?logo=discord&logoColor=white"/>
+</a>
+<a href="https://insights.linuxfoundation.org/project/hummingbird">
+  <img src="https://insights.linuxfoundation.org/api/badge/health-score?project=hummingbird"/>
+</a>
+<a href="https://scorecard.dev/viewer/?uri=github.com/hummingbird-project/hummingbird">
+  <img src="https://api.scorecard.dev/projects/github.com/hummingbird-project/hummingbird/badge"/>
 </a>
 </p>
 
@@ -112,4 +118,4 @@ Support development of Hummingbird by becoming a [sponsor](https://github.com/sp
 
 Support development of Hummingbird by becoming a [backer](https://github.com/sponsors/hummingbird-project).
 
-<!-- backers --><a href="https://github.com/thoven87"><img src="https:&#x2F;&#x2F;github.com&#x2F;thoven87.png" width="60px" alt="User avatar: Stevenson Michel" /></a><a href="https://github.com/mattmassicotte"><img src="https:&#x2F;&#x2F;github.com&#x2F;mattmassicotte.png" width="60px" alt="User avatar: Matt Massicotte" /></a><a href="https://github.com/slashmo"><img src="https:&#x2F;&#x2F;github.com&#x2F;slashmo.png" width="60px" alt="User avatar: Moritz Lang" /></a><a href="https://github.com/zaneenders"><img src="https:&#x2F;&#x2F;github.com&#x2F;zaneenders.png" width="60px" alt="User avatar: Zane Enders" /></a><a href="https://github.com/czechboy0"><img src="https:&#x2F;&#x2F;github.com&#x2F;czechboy0.png" width="60px" alt="User avatar: Honza Dvorsky" /></a><!-- backers -->
+<!-- backers --><a href="https://github.com/thoven87"><img src="https:&#x2F;&#x2F;github.com&#x2F;thoven87.png" width="60px" alt="User avatar: Stevenson Michel" /></a><a href="https://github.com/mattmassicotte"><img src="https:&#x2F;&#x2F;github.com&#x2F;mattmassicotte.png" width="60px" alt="User avatar: Matt Massicotte" /></a><a href="https://github.com/slashmo"><img src="https:&#x2F;&#x2F;github.com&#x2F;slashmo.png" width="60px" alt="User avatar: Moritz Lang" /></a><a href="https://github.com/zaneenders"><img src="https:&#x2F;&#x2F;github.com&#x2F;zaneenders.png" width="60px" alt="User avatar: Zane Enders" /></a><a href="https://github.com/czechboy0"><img src="https:&#x2F;&#x2F;github.com&#x2F;czechboy0.png" width="60px" alt="User avatar: Honza Dvorsky" /></a><a href="https://github.com/s4cha"><img src="https:&#x2F;&#x2F;github.com&#x2F;s4cha.png" width="60px" alt="User avatar: Sacha DSO" /></a><!-- backers -->
