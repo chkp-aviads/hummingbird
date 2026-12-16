@@ -11,7 +11,15 @@ public import Logging
 public import NIOCore
 public import NIOHTTPTypes
 
-/// Tracks HTTP connection activity and closes connections that become idle or finish quiescing.
+/// Manage HTTP connection
+///
+/// Checks for idle HTTP connections and closes connections that become idle or finish quiescing.
+///
+/// - A connection is considered idle if we receive no incoming HTTP parts for a defined
+/// time out period when the connection is either in the middle of reading a request or not
+/// writing a response.
+///
+/// Idle connections are closed
 @available(hummingbird 2.0, *)
 public final class HTTPConnectionStateHandler: ChannelDuplexHandler, RemovableChannelHandler {
     public typealias InboundIn = HTTPRequestPart

@@ -214,7 +214,7 @@ let package = Package(
 
 if Context.environment["ENABLE_HB_BENCHMARKS"] != nil {
     package.dependencies.append(
-        .package(url: "https://github.com/ordo-one/benchmark", from: "1.33.0")
+        .package(url: "https://github.com/ordo-one/benchmark", from: "1.43.0")
     )
     package.targets.append(
         .executableTarget(
@@ -232,5 +232,5 @@ if Context.environment["ENABLE_HB_BENCHMARKS"] != nil {
             ]
         )
     )
-    package.platforms = [.macOS(.v13), .iOS(.v15), .macCatalyst(.v15), .tvOS(.v15), .visionOS(.v1)]
+    package.platforms = [.macOS(.v15), .iOS(.v18), .macCatalyst(.v18), .tvOS(.v18), .visionOS(.v1)]
 }
