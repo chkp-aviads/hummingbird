@@ -25,10 +25,12 @@ struct HTTP2StreamChannel: ServerChildChannel {
     ///   - configuration: HTTP2 stream channel configuration
     init(
         responder: @escaping HTTPChannelHandler.Responder,
-        configuration: Configuration = .init()
+        configuration: Configuration = .init(),
+        additionalFrameHandlers: @escaping @Sendable () -> [any RemovableChannelHandler] = { [] }
     ) {
         self.configuration = configuration
         self.responder = responder
+        self.additionalFrameHandlers = additionalFrameHandlers
     }
 
     /// Setup child channel for HTTP2 stream
@@ -38,7 +40,9 @@ struct HTTP2StreamChannel: ServerChildChannel {
     /// - Returns: Object to process input/output on child channel
     func setup(channel: any Channel, logger: Logger) -> EventLoopFuture<Value> {
         channel.eventLoop.makeCompletedFuture {
+            try channel.pipeline.syncOperations.addHandlers(self.additionalFrameHandlers())
             try channel.pipeline.syncOperations.addHandler(HTTP2FramePayloadToHTTPServerCodec())
+            try channel.pipeline.syncOperations.addHandler(HTTP2ConnectionSpecificFieldsRemover())
             try channel.pipeline.syncOperations.addHandlers(self.configuration.additionalChannelHandlers())
             try channel.pipeline.syncOperations.addHandler(
                 HTTPConnectionStateHandler(
@@ -91,4 +95,49 @@ struct HTTP2StreamChannel: ServerChildChannel {
 
     let responder: HTTPChannelHandler.Responder
     let configuration: Configuration
+    let additionalFrameHandlers: @Sendable () -> [any RemovableChannelHandler]
+}
+
+/// Removes connection-specific fields from outbound HTTP2 responses and trailers.
+///
+/// HTTP/2 forbids them (RFC 9113 section 8.2.2) and NIOHTTP2 rejects a message carrying one, so a
+/// `Connection: close` or `Transfer-Encoding: chunked` set by a responder, or copied from an
+/// HTTP/1.1 upstream by a proxy, would otherwise fail the whole stream.
+@available(hummingbird 2.0, *)
+final class HTTP2ConnectionSpecificFieldsRemover: ChannelOutboundHandler, RemovableChannelHandler {
+    typealias OutboundIn = HTTPResponsePart
+    typealias OutboundOut = HTTPResponsePart
+
+    static let keepAlive = HTTPField.Name("Keep-Alive")!
+    static let proxyConnection = HTTPField.Name("Proxy-Connection")!
+
+    func write(context: ChannelHandlerContext, data: NIOAny, promise: EventLoopPromise<Void>?) {
+        switch self.unwrapOutboundIn(data) {
+        case .head(var response):
+            Self.removeConnectionSpecificFields(&response.headerFields)
+            context.write(self.wrapOutboundOut(.head(response)), promise: promise)
+        case .end(.some(var trailers)):
+            Self.removeConnectionSpecificFields(&trailers)
+            context.write(self.wrapOutboundOut(.end(trailers)), promise: promise)
+        case .body, .end(.none):
+            context.write(data, promise: promise)
+        }
+    }
+
+    static func removeConnectionSpecificFields(_ fields: inout HTTPFields) {
+        // Fields named in `Connection` are connection-specific too (RFC 9110 section 7.6.1)
+        if let connection = fields[.connection] {
+            for token in connection.split(separator: ",") {
+                // A field name can't contain whitespace, so dropping it all trims the token
+                if let fieldName = HTTPField.Name(token.filter { $0 != " " && $0 != "\t" }) {
+                    fields[fieldName] = nil
+                }
+            }
+        }
+        fields[.connection] = nil
+        fields[Self.keepAlive] = nil
+        fields[Self.proxyConnection] = nil
+        fields[.transferEncoding] = nil
+        fields[.upgrade] = nil
+    }
 }

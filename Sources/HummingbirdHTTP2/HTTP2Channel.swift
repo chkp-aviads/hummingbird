@@ -10,7 +10,7 @@ import HTTPTypes
 public import HummingbirdCore
 public import Logging
 public import NIOCore
-import NIOHTTP2
+public import NIOHTTP2
 import NIOHTTPTypesHTTP2
 import NIOSSL
 
@@ -25,6 +25,12 @@ public struct HTTP2ChannelConfiguration: Sendable {
     public var maxAgeTimeout: TimeAmount?
     /// Configuration applied to HTTP2 stream channels
     public var streamConfiguration: HTTP1Channel.Configuration
+    /// NIOHTTP2 handler configuration: the SETTINGS advertised to the client (`initialSettings`),
+    /// flow-control window sizes, and the connection and stream limits
+    public var http2HandlerConfiguration: NIOHTTP2Handler.Configuration
+    /// Handlers added to each HTTP2 stream channel before the frame-to-HTTP codec, so they see raw
+    /// `HTTP2Frame.FramePayload`s. Called once per stream.
+    public var additionalStreamFrameHandlers: @Sendable () -> [any RemovableChannelHandler]
 
     ///  Initialize HTTP2UpgradeChannel.Configuration
     /// - Parameters:
@@ -32,15 +38,22 @@ public struct HTTP2ChannelConfiguration: Sendable {
     ///   - maxGraceCloseTimeout: Maximum amount of time to wait for client response before all streams are closed after second GOAWAY
     ///   - maxAgeTimeout: Maximum amount of time for a connection to be open.
     ///   - streamConfiguration: Configuration applieds to HTTP2 stream channels
+    ///   - http2HandlerConfiguration: NIOHTTP2 handler configuration (SETTINGS, windows, limits)
+    ///   - additionalStreamFrameHandlers: Handlers added to each stream channel before HTTP part decoding
     public init(
         idleTimeout: TimeAmount? = nil,
         gracefulCloseTimeout: TimeAmount? = nil,
         maxAgeTimeout: TimeAmount? = nil,
-        streamConfiguration: HTTP1Channel.Configuration = .init()
+        streamConfiguration: HTTP1Channel.Configuration = .init(),
+        http2HandlerConfiguration: NIOHTTP2Handler.Configuration = .init(),
+        additionalStreamFrameHandlers: @escaping @Sendable () -> [any RemovableChannelHandler] = { [] }
     ) {
         self.idleTimeout = idleTimeout
         self.gracefulCloseTimeout = gracefulCloseTimeout
+        self.maxAgeTimeout = maxAgeTimeout
         self.streamConfiguration = streamConfiguration
+        self.http2HandlerConfiguration = http2HandlerConfiguration
+        self.additionalStreamFrameHandlers = additionalStreamFrameHandlers
     }
 }
 
@@ -66,7 +79,11 @@ public struct HTTP2Channel: ServerChildChannel {
         configuration: Configuration = .init()
     ) {
         self.configuration = configuration
-        self.http2Stream = HTTP2StreamChannel(responder: responder, configuration: configuration.streamConfiguration)
+        self.http2Stream = HTTP2StreamChannel(
+            responder: responder,
+            configuration: configuration.streamConfiguration,
+            additionalFrameHandlers: configuration.additionalStreamFrameHandlers
+        )
     }
 
     /// Setup child channel for HTTP1 with HTTP2 upgrade
@@ -85,7 +102,7 @@ public struct HTTP2Channel: ServerChildChannel {
             let handler: HTTP2Connection = try channel.pipeline.syncOperations.configureAsyncHTTP2Pipeline(
                 mode: .server,
                 streamDelegate: connectionManager.streamDelegate,
-                configuration: .init()
+                configuration: self.configuration.http2HandlerConfiguration
             ) { http2ChildChannel in
                 self.http2Stream.setup(channel: http2ChildChannel, logger: logger)
             }
