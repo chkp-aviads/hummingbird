@@ -57,6 +57,22 @@ struct HTTPConnectionStateHandlerStateMachineTests {
         #expect(timeoutAction == .closeConnection)
     }
 
+    /// Should count response parts as activity while the request is still being read (bidirectional streaming).
+    @Test
+    func responsePartsPostponeIdleTimeoutWhileReadingBody() {
+        var stateMachine = self.makeStateMachine()
+        _ = stateMachine.setActive(now: self.start)
+        stateMachine.readHTTPPart(self.requestHead, now: self.start)
+        #expect(stateMachine.writeHTTPPart(.head(.init(status: .ok)), now: self.deadline(seconds: 10)) == .doNothing)
+        #expect(stateMachine.writeHTTPPart(.body(.init()), now: self.deadline(seconds: 20)) == .doNothing)
+
+        var timeoutAction = stateMachine.idleTimeoutTriggered(now: self.deadline(seconds: 30))
+        #expect(timeoutAction == .rescheduleTimeout(deadline: self.deadline(seconds: 50)))
+
+        timeoutAction = stateMachine.idleTimeoutTriggered(now: self.deadline(seconds: 50))
+        #expect(timeoutAction == .closeConnection)
+    }
+
     /// Should do nothing if the request was fully read and its response is being produced.
     @Test
     func noIdleTimeoutWhileProducingResponse() {

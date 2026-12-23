@@ -15,7 +15,7 @@ public import NIOHTTPTypes
 ///
 /// Checks for idle HTTP connections and closes connections that become idle or finish quiescing.
 ///
-/// - A connection is considered idle if we receive no incoming HTTP parts for a defined
+/// - A connection is considered idle if we neither receive nor write HTTP parts for a defined
 /// time out period when the connection is either in the middle of reading a request or not
 /// writing a response.
 ///
@@ -209,6 +209,8 @@ extension HTTPConnectionStateHandler {
 
         @inlinable
         mutating func writeHTTPPart(_ part: HTTPResponsePart, now: NIODeadline = .now()) -> WritePartAction {
+            // A response streamed while the request is still being read (bidirectional streaming) is activity
+            self.lastActiveTime = now
             guard case .end = part else { return .doNothing }
 
             self.requestsInProgress -= 1
@@ -217,7 +219,6 @@ extension HTTPConnectionStateHandler {
                     return .closeConnection
                 }
                 if let idleTimeout, self.isActive {
-                    self.lastActiveTime = now
                     return .scheduleTimeout(deadline: now + idleTimeout)
                 }
             }
